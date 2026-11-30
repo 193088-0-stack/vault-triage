@@ -1,50 +1,38 @@
 # Vault Triage
 
-**Turns a folder of raw captures into a classified, searchable knowledge base.**
+A set of cron-friendly scripts that classify, enrich and index a folder of Markdown captures, and a local search tool (`ask.py`) that answers questions over the result with no LLM call.
 
-<p>
-  <img alt="Python" src="https://img.shields.io/badge/Python-3-3776ab?style=flat-square&logo=python&logoColor=white">
-  <img alt="LLM" src="https://img.shields.io/badge/LLM-provider_fallback_chain-8b5cf6?style=flat-square&logo=openai&logoColor=white">
-  <img alt="Whisper" src="https://img.shields.io/badge/Whisper-transcription-00a67e?style=flat-square">
-  <img alt="Runs" src="https://img.shields.io/badge/runs-unattended_on_cron-2f855a?style=flat-square&logo=linux&logoColor=white">
-  <img alt="License" src="https://img.shields.io/badge/license-MIT-4a5568?style=flat-square">
-</p>
+A capture pipeline that only captures becomes a landfill: hundreds of files titled `Untitled reel` that you never reopen. Vault Triage runs unattended on a schedule against the `inbox/` that [vault-capture](https://github.com/Enrique-Omen/vault-capture) fills. It sorts each item by domain, adds research and transcription, and moves it to `processed/`. Every stage fails soft (a rate-limited provider falls through to the next key, a blocked scrape is parked for a retry) and is idempotent (status lives in each file's frontmatter, so a crashed run is safe to repeat).
 
-Vault Triage is the enrichment side of a personal knowledge pipeline. It runs on a
-schedule against the `inbox/` a capture service fills up, classifies each item by
-domain, enriches it with deeper research, transcribes any pending audio, and moves
-finished items into a `processed/` folder with a running digest and tools catalog —
-all fail-soft and idempotent, so a bad run never loses or blocks anything.
+## Quickstart
 
-Paired with **[vault-capture](https://github.com/Enrique-Omen/vault-capture)** it has processed
-**500+ items unattended.**
+The search part needs only Python 3 and no keys. Point it at any folder that has a `processed/` directory of Markdown notes.
 
-## Why it exists
+```bash
+git clone https://github.com/Enrique-Omen/vault-triage && cd vault-triage
+mkdir -p /tmp/vault/processed        # copy your .md notes here
+VAULT_DIR=/tmp/vault python3 ask.py "how do I measure calibration of probabilities"
+```
 
-A capture pipeline that only captures produces a landfill. Within weeks you have hundreds of
-Markdown files whose titles are `Untitled reel` and whose content you'll never read again — the
-knowledge is *stored* but not *retrievable*, which is the same as not having it.
+With one captured Wikipedia article in `processed/` (a real run, one long line shortened):
 
-The hard constraint is that this runs on cron, with nobody watching. So every failure mode has to
-be survivable: a rate-limited provider must not stall the queue, a blocked scrape must not lose the
-item, and a crashed run must be safe to simply run again. Hence the two properties the whole design
-turns on:
+```
+# vault ask (mecánico) - "how do I measure calibration of probabilities"  ·  1 fuentes
 
-- **Fail-soft** — each stage degrades instead of dying. If one LLM provider is rate limited, the
-  next key in the chain takes over. If a platform blocks the server's IP, the item is parked for
-  `rescatar_failed.sh` to re-fetch from another vantage point, not dropped.
-- **Idempotent** — items carry status in their frontmatter, so a re-run picks up exactly where it
-  left off. A bad run never double-processes, never blocks, and never loses an item.
+- **Brier score**  [2026-11-30-en-wikipedia-org-wiki-brier-score-3371d4695d9e.md]
+  https://en.wikipedia.org/wiki/Brier_score
+  › The reliability term measures how close the forecast probabilities are to the true probabilities, ...
+```
 
-Retrieval is deliberately free: `ask.py` searches the processed vault with **zero LLM calls** —
-keyword overlap and prefix stemming, ranked, with citations. Search you use daily shouldn't cost
-money per query.
+Search is keyword overlap with light prefix stemming, ranked, with the matching snippet and a citation. Classification, research and transcription (`triage.py` and the shell scripts) need LLM keys; see "Run the full pipeline" below.
+
+**Status:** a personal tool that runs on one small server, not packaged and without tests. The author reports it has processed 500+ items together with vault-capture; that figure is not measured in this repo. `ask.py` was run here on one note; the LLM stages were not run here. Code comments and the search output are partly in Spanish.
 
 ## What it does
 
 - **Classifies** each new capture into a domain (AI, programming, cybersecurity,
   marketing, other) and extracts useful tools/resources, using a chain of LLM
-  providers — first available key wins, with automatic fallback if one is rate
+  providers - first available key wins, with automatic fallback if one is rate
   limited (`triage.py`).
 - **Transcribes** pending audio captures via Groq Whisper.
 - **Retries blocked extractions**: some platforms block scraping from the server's
@@ -58,7 +46,7 @@ money per query.
 - **Digests**: writes a domain-grouped daily digest and a cumulative tools catalog,
   then commits everything to git.
 - **Retrieves locally, for free**: `ask.py` is a zero-LLM search over the processed
-  vault — keyword overlap with light prefix stemming, ranked results with the
+  vault - keyword overlap with light prefix stemming, ranked results with the
   matching snippet and source citation, no network call, no API cost.
 
 ## Architecture
@@ -86,10 +74,10 @@ money per query.
 
 Bash + Python 3. LLM providers used as a fallback chain (OpenAI-compatible APIs):
 NVIDIA NIM (Llama 3.3 70B), Groq (Llama 3.3 70B, and Whisper for transcription),
-Z.AI (GLM-4.5-flash). Persistence is a plain git repo of Markdown files — no
+Z.AI (GLM-4.5-flash). Persistence is a plain git repo of Markdown files - no
 database. Notifications go out through a local messaging-bridge HTTP endpoint.
 
-## Quick start
+## Run the full pipeline
 
 ```bash
 export VAULT_DIR=/path/to/your/vault
@@ -108,11 +96,11 @@ python3 triage.py
 Wire the rest as cron jobs: `investigar_nuevos.sh` for newly captured items,
 `rescatar_failed.sh` to retry blocked extractions, `notificar.sh` to push
 summaries, `backup_git.sh` to push the vault to a remote. Each script is
-independent and fail-soft — safe to run on its own or skip if a dependency
+independent and fail-soft - safe to run on its own or skip if a dependency
 (API key, messaging bridge) isn't configured.
 
 ## Notes on scope
 
 This repo assumes a vault already populated by a capture pipeline (see the companion
-**[vault-capture](https://github.com/Enrique-Omen/vault-capture)** repo) — it only classifies,
+**[vault-capture](https://github.com/Enrique-Omen/vault-capture)** repo) - it only classifies,
 enriches, and organizes what's already in `inbox/`.
